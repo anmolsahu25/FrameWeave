@@ -1,0 +1,27 @@
+[package]
+name = "frameweave"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/anmolsahu25/FrameWeave"
+description = "Run Linux and Windows applications on whichever display session you are logged in to"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+goblin = "0.10"
+rustix = { version = "1", features = ["event", "fs", "pipe", "process"] }
+signal-hook = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# These use their pure-Rust protocol implementations: no libwayland, no libX11.
+wayland-server = "0.31"
+wayland-protocols = { version = "0.32", features = ["server", "staging", "unstable"] }
+x11rb = { version = "0.13", features = ["render", "xfixes", "xkb"] }
+
+[dev-dependencies]
+rustix = { version = "1", features = ["net", "fs"] }
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -1,0 +1,53 @@
+# FrameWeave
+
+Runs an application on whichever Linux session you are logged in to, without changing session.
+Written in Rust. Version 0.1: early, tested only on virtual displays so far.
+
+```sh
+cargo build --release
+frameweave doctor                      # what this machine has and can run
+frameweave inspect firefox             # what an app needs and how it would run
+frameweave run firefox                 # Linux program, .desktop file or AppImage
+frameweave run setup.exe               # through Wine
+frameweave run --bottle games setup.exe
+frameweave run --isolate some-x11-app  # own X server (Wayland sessions)
+frameweave bridge foot                 # Wayland app on an X11 desktop
+```
+
+## How each case is handled
+
+| Application | On a Wayland session | On an X11 session |
+|---|---|---|
+| Wayland | native | **FrameWeave's own translator** (`src/bridge`) |
+| X11 | Xwayland, shared or private | native |
+| Windows | Wine or Bottles | Wine or Bottles |
+
+SDDM, GDM and LightDM only start the session. Applications never talk to them, so nothing needs
+translating; `doctor` reports which one you use. Any desktop works, because apps are matched to its
+display protocol (X11 or Wayland), not to its name.
+
+## What is Rust and what is not
+
+FrameWeave and its Wayland-to-X11 translator are Rust, including the protocol code: they do not link
+libwayland or libX11, and `unsafe` is forbidden in this crate. They start these external programs when
+needed: Wine and Xwayland (C), xwayland-satellite (Rust), Bottles (Python).
+
+## Translator limits
+
+- No GPU path. Frames are copied by the CPU, so OpenGL apps use software rendering. Vulkan is
+  untested. Not suitable for games yet.
+- One screen at scale 1: no HiDPI or multi-monitor support.
+- Clipboard is text only, up to 200 KB. No drag and drop, touch, or input methods.
+- The keyboard layout is read once at start.
+
+`--isolate` stops other X11 apps from reading the app's input. It is not a sandbox: the app can still
+read your files and connect to other display sockets. It does not cover Wine's X11 driver.
+
+## Not tested yet
+
+Bottles, AppImages, Electron and Qt apps, Wine's Wayland driver, and any real desktop or GPU.
+
+## Tests
+
+`cargo test` needs `Xvfb`. It includes clients that send garbage, lie about buffer sizes, and
+build looping window trees.
