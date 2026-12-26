@@ -52,7 +52,9 @@ struct Trial {
     used_path: Option<bool>,
     /// "app": what the app submitted. "desktop": what was left after a translator, which may drop frames.
     frames_counted_at: Option<&'static str>,
+    /// When the window was announced; means different things on X11 and Wayland.
     window_ms: Option<f64>,
+    first_frame_ms: Option<f64>,
     app_cpu_percent: Option<f64>,
     /// The desktop's own compositor and X server, including whatever they do for other windows.
     display_cpu_percent: Option<f64>,
@@ -222,6 +224,7 @@ impl Bench<'_> {
                 }
             }
         }
+        t.first_frame_ms = w.log.lock().unwrap().first_frame.map(|at| (at - start).as_secs_f64() * 1000.0);
         t.ok = t.problem.is_none();
         self.close(child);
         Ok(t)
@@ -307,9 +310,9 @@ fn quantile(sorted: &[f64], q: f64) -> f64 { sorted.get(((sorted.len() as f64 - 
 
 type Metric = (&'static str, fn(&Trial) -> Option<f64>, bool);
 /// Metrics that mean something different depending on where they were observed.
-const DEPENDS_ON_PLACE: [&str; 3] = ["window ms", "FPS", "CPU ms/frame"];
+const DEPENDS_ON_PLACE: [&str; 2] = ["FPS", "CPU ms/frame"];
 /// Name, value, and whether less is better.
-const METRICS: [Metric; 7] = [("window ms", |t| t.window_ms, true), ("app CPU %", |t| t.app_cpu_percent, true), ("display CPU %", |t| t.display_cpu_percent, true), ("GPU %", |t| t.gpu_percent, true),
+const METRICS: [Metric; 7] = [("1st frame ms", |t| t.first_frame_ms, true), ("app CPU %", |t| t.app_cpu_percent, true), ("display CPU %", |t| t.display_cpu_percent, true), ("GPU %", |t| t.gpu_percent, true),
     ("memory MB", |t| t.memory_mb, true), ("FPS", |t| t.fps, false), ("CPU ms/frame", |t| t.app_cpu_ms_per_frame, true)];
 
 /// Sorted values of one metric for one path, or None unless every measured run succeeded and has it.
@@ -323,8 +326,7 @@ fn values(trials: &[Trial], path: &str, f: fn(&Trial) -> Option<f64>) -> Option<
 fn clearly_better(trials: &[Trial], base: &str, others: &[String], m: &Metric) -> Option<String> {
     let b = values(trials, base, m.1)?;
     let mid = |v: &[f64]| quantile(v, 0.5);
-    // X11 announces a window before it is drawn, Wayland only with its first picture.
-    let place = |p: &str| trials.iter().find(|t| t.path == p && !t.warmup).and_then(|t| if m.0 == "window ms" { t.seen_on } else { t.frames_counted_at });
+    let place = |p: &str| trials.iter().find(|t| t.path == p && !t.warmup).and_then(|t| t.frames_counted_at);
     let fair = |p: &str| (!DEPENDS_ON_PLACE.contains(&m.0) || place(p) == place(base)) && !trials.iter().any(|t| t.path == p && !t.warmup && t.used_path == Some(false));
     others.iter().filter(|p| *p != base && fair(p)).filter_map(|p| Some((p, values(trials, p, m.1)?)))
         .filter(|(_, v)| v.len() >= ENOUGH_RUNS && b.len() >= ENOUGH_RUNS && (mid(v) - mid(&b)).abs() >= ENOUGH_GAIN * mid(&b).abs() && if m.2 { v[v.len() - 1] < b[0] } else { v[0] > b[b.len() - 1] })
@@ -362,15 +364,13 @@ fn summary(routes: &[Route], trials: &[Trial]) {
         let mut at: Vec<_> = trials.iter().filter_map(|t| t.frames_counted_at).collect(); at.sort_unstable(); at.dedup();
         if at.len() > 1 { println!("Frames were counted before translation on some paths and after it on others, so FPS and CPU ms/frame were not compared between those."); }
         println!("If frame rates differ, compare CPU ms/frame, not CPU %: a path that draws less looks cheaper."); }
-    let mut on: Vec<_> = trials.iter().filter_map(|t| t.seen_on).collect(); on.sort_unstable(); on.dedup();
-    if on.len() > 1 { println!("Window times were compared only between paths with the same \"seen on\": X11 and Wayland announce windows at different moments."); }
     println!("\"ok\" means a window opened and stayed open. Use --check to record whether features work.");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn t(path: &str, ms: f64, ok: bool) -> Trial { Trial { path: path.into(), run: 1, ok, window_ms: Some(ms), ..Default::default() } }
+    fn t(path: &str, ms: f64, ok: bool) -> Trial { Trial { path: path.into(), run: 1, ok, first_frame_ms: Some(ms), ..Default::default() } }
     #[test]
     fn a_win_needs_every_run_a_real_margin_and_no_failures() {
         let names = ["a".to_string(), "b".to_string()];

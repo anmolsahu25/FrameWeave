@@ -36,7 +36,7 @@ needed: Wine and Xwayland (C), xwayland-satellite (Rust), Bottles (Python).
 ## Measuring paths
 
 `frameweave bench APP` opens and closes the app on every path that applies: one warm-up and five
-measured runs each, in changing order. Close other programs first. It records window time, processor,
+measured runs each, in changing order. Close other programs first. It records time to the first picture, processor,
 GPU and memory use, and frame times, prints a summary, and saves every run as JSON lines in
 `~/.local/share/frameweave/bench/`. `--check` then opens each path again and asks which features work.
 
@@ -54,6 +54,8 @@ Read the numbers with care:
   showed, and input delay is not measured. An idle app draws few frames, so its FPS says little.
 - X11 frames are counted from drawing activity. An app that draws one picture in several steps can be
   counted more than once.
+- On X11 the first picture is the first drawing after the window opens. It is left blank if an app
+  draws within about 2 ms and then stops, because the bench may not be watching yet.
 - GPU use is read from the kernel's per-process counters. NVIDIA's own driver does not provide them.
 - Flatpak apps cannot be measured yet.
 
@@ -70,8 +72,8 @@ read your files and connect to other display sockets. It does not cover Wine's X
 
 ## Not tested yet
 
-Bottles, AppImages, Electron and Qt apps, Wine's Wayland driver, and any real desktop or GPU. This
-includes `bench`: its GPU column has never been seen working.
+Bottles, AppImages, Electron and Qt apps, Wine's Wayland driver, and most real
+desktops. So far `bench` has run on one: KDE on Wayland with Intel graphics.
 
 ## Tests
 

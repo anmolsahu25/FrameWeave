@@ -14,6 +14,8 @@ use x11rb::{connection::Connection, protocol::{damage::{self, ConnectionExt as _
 pub struct Log {
     /// First window, and how it reached the desktop: "wayland", "x11", or "bridge" for FrameWeave's own translator.
     pub window: Option<(Instant, &'static str)>,
+    /// First picture in a window. X11 announces windows before they are drawn, so this is the fair start time.
+    pub first_frame: Option<Instant>,
     /// (drawing area, time)
     pub frames: Vec<((u32, u32), Instant)>,
 }
@@ -71,7 +73,7 @@ impl Reader {
                 self.objects.insert(id, Iface::Surface { window, buffer: false });
                 let now = Instant::now();
                 let mut log = self.log.lock().unwrap();
-                if window && log.window.is_none() { log.window = Some((now, "wayland")); }
+                if window && log.window.is_none() { log.window = Some((now, "wayland")); log.first_frame = Some(now); }
                 log.frames.push(((self.conn, id), now));
             }
             _ => {}
@@ -172,7 +174,7 @@ impl XWatch {
         pid.filter(|p| proc::descendants(std::process::id()).contains(p))
     }
     fn run(&self, stop: &AtomicBool, log: &Shared) {
-        let mut damaged: HashMap<Window, damage::Damage> = HashMap::new();
+        let mut damaged: HashMap<Window, u16> = HashMap::new();
         while !stop.load(Ordering::Relaxed) {
             while let Ok(Some(e)) = self.c.poll_for_event() {
                 match e {
@@ -183,9 +185,13 @@ impl XWatch {
                         if seen { self.mapped(e.window, &mut damaged, log); }
                     }
                     Event::MapNotify(e) if e.event == e.window => self.mapped(e.window, &mut damaged, log),
+                    Event::DamageNotify(e) if damaged.get(&e.drawable) == Some(&e.sequence) => {}
                     Event::DamageNotify(e) => {
                         let _ = self.c.damage_subtract(e.damage, x11rb::NONE, x11rb::NONE);
-                        log.lock().unwrap().frames.push(((0, e.drawable), Instant::now()));
+                        let now = Instant::now();
+                        let mut log = log.lock().unwrap();
+                        log.first_frame.get_or_insert(now);
+                        log.frames.push(((0, e.drawable), now));
                     }
                     _ => {}
                 }
@@ -194,16 +200,20 @@ impl XWatch {
             let _ = poll(&mut [PollFd::new(self.c.stream(), PollFlags::IN)], Some(&Timespec { tv_sec: 0, tv_nsec: 20_000_000 }));
         }
     }
-    fn mapped(&self, w: Window, damaged: &mut HashMap<Window, damage::Damage>, log: &Shared) {
+    fn mapped(&self, w: Window, damaged: &mut HashMap<Window, u16>, log: &Shared) {
         if damaged.contains_key(&w) { return; }
         let now = Instant::now();
         let Some(g) = self.c.get_geometry(w).ok().and_then(|k| k.reply().ok()) else { return };
         if g.width < 32 || g.height < 32 { return; } // helper windows
+        let Ok(d) = self.c.generate_id() else { return };
+        // The server at once reports the whole window as damaged, though nothing was drawn. Clear that in
+        // the same breath, and remember the request so that its event can be told from a real picture.
+        let Ok(created) = self.c.damage_create(d, w, damage::ReportLevel::NON_EMPTY).map(|k| k.sequence_number() as u16) else { return };
+        let _ = self.c.damage_subtract(d, x11rb::NONE, x11rb::NONE);
+        let _ = self.c.flush(); // before the slower lookup below, or a quick first picture is missed
         let exe = |p: &str| fs::read_link(format!("/proc/{p}/exe")).ok();
         let how = if self.owner(w).and_then(|p| exe(&p.to_string())).is_some_and(|e| Some(e) == exe("self")) { "bridge" } else { "x11" };
-        let Ok(d) = self.c.generate_id() else { return };
-        let _ = self.c.damage_create(d, w, damage::ReportLevel::NON_EMPTY);
-        damaged.insert(w, d);
+        damaged.insert(w, created);
         log.lock().unwrap().window.get_or_insert((now, how));
     }
 }
