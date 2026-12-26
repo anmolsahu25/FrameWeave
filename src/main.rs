@@ -87,7 +87,7 @@ fn doctor(s: &Session) {
 
 fn no_route(s: &Session, a: &App, isolate: bool) -> &'static str {
     if s.protocol == Protocol::None { "no graphical session: neither WAYLAND_DISPLAY nor DISPLAY is set" }
-    else if a.kind == Kind::Windows { "Windows program, but Wine is not available for this session" }
+    else if a.kind == Kind::Windows { "this is a Windows program and the `wine` command was not found: install Wine (Arch: sudo pacman -S wine), or name a bottle with --bottle" }
     else if isolate { "--isolate needs a Wayland session with Xwayland and xwayland-satellite installed" }
     else { "this app needs X11: install Xwayland, and xwayland-satellite if your compositor has no X11 support" }
 }

@@ -4,6 +4,7 @@ use anyhow::{bail, Context, Result};
 use std::{fs, os::unix::{fs::PermissionsExt, net::UnixStream, process::CommandExt}, path::PathBuf, process::{Child, Command, ExitStatus}, sync::{atomic::{AtomicBool, Ordering}, Arc}, thread, time::{Duration, Instant}};
 
 pub fn run(s: &Session, a: &App, r: &Route, bottle: Option<&str>) -> Result<i32> {
+    if a.kind != Kind::Windows && !executable(&a.path) { bail!("{} is not a program, or is not marked executable (chmod +x)", a.path.display()); }
     let (env, extra) = route::steer(a, r.target);
     match r.backend {
         Backend::Bridge => {
@@ -24,7 +25,13 @@ pub fn run(s: &Session, a: &App, r: &Route, bottle: Option<&str>) -> Result<i32>
         }
         Backend::Wine | Backend::WineWayland => {
             let mut c = Command::new("wine");
-            if a.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("msi")) { c.args(["msiexec", "/i"]); }
+            match a.path.extension().map(|e| e.to_ascii_lowercase()).as_deref().and_then(|e| e.to_str()) {
+                Some("msi") => { c.args(["msiexec", "/i"]); }
+                // Not programs themselves: Wine has to open them. For a shortcut Wine ignores /wait and
+                // returns at once with its own exit code; the program keeps running.
+                Some("lnk" | "bat" | "cmd") => { c.args(["start", "/wait", "/unix"]); }
+                _ => {}
+            }
             c.arg(&a.path).args(&a.args);
             c
         }
@@ -36,7 +43,6 @@ pub fn run(s: &Session, a: &App, r: &Route, bottle: Option<&str>) -> Result<i32>
         Protocol::Wayland if matches!(r.backend, Backend::WineWayland) || a.speaks == crate::app::Speaks::Wayland => { c.env_remove("DISPLAY"); }
         _ => {}
     }
-    if a.kind == Kind::AppImage && !executable(&a.path) { bail!("{} is not marked executable: chmod +x it first", a.path.display()); }
     let mut kid = Reaper(c.spawn().with_context(|| format!("starting {:?}", c.get_program()))?);
     let stop = stop_flag(true)?;
     supervise(&mut kid, &stop)

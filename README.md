@@ -8,7 +8,7 @@ cargo build --release
 frameweave doctor                      # what this machine has and can run
 frameweave inspect firefox             # what an app needs and how it would run
 frameweave run firefox                 # Linux program, .desktop file or AppImage
-frameweave run setup.exe               # through Wine
+frameweave run setup.exe               # through Wine; also .msi, .bat and .lnk shortcuts
 frameweave run --bottle games setup.exe
 frameweave run --isolate some-x11-app  # own X server (Wayland sessions)
 frameweave bridge foot                 # Wayland app on an X11 desktop

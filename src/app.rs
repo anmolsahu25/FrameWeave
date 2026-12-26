@@ -48,7 +48,7 @@ impl App {
         fs::File::open(&self.path).with_context(|| format!("reading {}", self.path.display()))?.take(4096).read_to_end(&mut head)?;
         let name = self.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
 
-        if head.starts_with(b"MZ") || name.to_lowercase().ends_with(".msi") {
+        if head.starts_with(b"MZ") || head.starts_with(LNK) || is_windows_name(&name) {
             self.kind = Kind::Windows;
             self.why = "Windows program: needs Wine or Bottles".into();
         } else if head.starts_with(b"\x7fELF") && head.get(8..10) == Some(b"AI") {
@@ -104,7 +104,13 @@ impl App {
     }
 }
 
-fn is_windows_name(s: &str) -> bool { let s = s.to_lowercase(); s.ends_with(".exe") || s.ends_with(".msi") }
+/// Every Windows shortcut starts with its header size and the first bytes of a fixed id.
+const LNK: &[u8] = &[0x4c, 0, 0, 0, 0x01, 0x14, 0x02, 0];
+
+fn is_windows_name(s: &str) -> bool {
+    let s = s.to_lowercase();
+    [".exe", ".msi", ".lnk", ".bat", ".cmd"].iter().any(|e| s.ends_with(e))
+}
 
 /// Files every Electron/Chromium bundle ships next to its binary.
 fn is_electron_dir(d: &Path) -> bool { d.join("chrome_100_percent.pak").exists() && d.join("icudtl.dat").exists() }
@@ -185,6 +191,11 @@ mod tests {
     fn recognises_windows_programs() {
         let p = env::temp_dir().join(format!("frameweave-{}.exe", std::process::id()));
         fs::write(&p, b"MZ\x90\x00").unwrap();
+        assert_eq!(App::inspect(&[p.to_string_lossy().into_owned()]).unwrap().kind, Kind::Windows);
+        fs::remove_file(p).unwrap();
+        // A shortcut is recognised by its contents even without its extension.
+        let p = env::temp_dir().join(format!("frameweave-lnk-{}", std::process::id()));
+        fs::write(&p, LNK).unwrap();
         assert_eq!(App::inspect(&[p.to_string_lossy().into_owned()]).unwrap().kind, Kind::Windows);
         fs::remove_file(p).unwrap();
     }
