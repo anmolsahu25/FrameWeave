@@ -46,8 +46,10 @@ sandbox. Apps that need a login or your files need `--real-profile`.
 Read the numbers with care:
 
 - "ok" means a window opened and stayed open, not that everything works.
-- App CPU, GPU and memory leave out the desktop's own compositor and X server. System CPU includes
-  them, plus the small cost of measuring and anything else that is running.
+- App CPU, GPU and memory leave out the desktop's own compositor and X server. Display CPU is what
+  those two use, for all windows, so keep other windows still. On X11 it covers only the X server.
+- An idle app only tests starting and memory. Give it something that keeps drawing, for example
+  `frameweave bench mpv --no-config av://lavfi:testsrc2=size=1280x720:rate=60`.
 - Frames are what the app submitted, or what the translator passed on; neither is what the screen
   showed, and input delay is not measured. An idle app draws few frames, so its FPS says little.
 - X11 frames are counted from drawing activity. An app that draws one picture in several steps can be

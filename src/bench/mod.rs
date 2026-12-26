@@ -8,7 +8,7 @@ use clap::ValueEnum;
 use frames::Watch;
 use rustix::process::{kill_process, set_child_subreaper, waitpid, Pid, Signal, WaitOptions};
 use serde::Serialize;
-use std::{collections::{BTreeMap, HashSet}, env, fs::{self, File}, io::{BufRead, IsTerminal, Write}, path::{Path, PathBuf}, process::{Command, Stdio}, sync::atomic::{AtomicBool, Ordering}, thread::sleep, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use std::{collections::BTreeMap, env, fs::{self, File}, io::{BufRead, IsTerminal, Write}, path::{Path, PathBuf}, process::{Command, Stdio}, sync::atomic::{AtomicBool, Ordering}, thread::sleep, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 
 /// Time for the app to finish loading after its window appears.
 const SETTLE: Duration = Duration::from_secs(1);
@@ -54,8 +54,8 @@ struct Trial {
     frames_counted_at: Option<&'static str>,
     window_ms: Option<f64>,
     app_cpu_percent: Option<f64>,
-    /// Whole machine minus its idle level just before: includes the compositor and X server, and noise.
-    system_cpu_percent: Option<f64>,
+    /// The desktop's own compositor and X server, including whatever they do for other windows.
+    display_cpu_percent: Option<f64>,
     gpu_percent: Option<f64>,
     memory_mb: Option<f64>,
     frames: usize,
@@ -169,10 +169,7 @@ impl Bench<'_> {
     fn trial(&self, r: &Route, run: u32) -> Result<Trial> {
         let mut t = Trial { path: label(r.backend), run, warmup: run == 0, ..Default::default() };
         let me = std::process::id();
-        let none = HashSet::new();
-        let idle0 = proc::usage(&none);
-        self.wait(Duration::from_secs(1));
-        let idle = proc::usage(&none).busy_ms(&idle0) / 1000.0;
+        self.wait(Duration::from_secs(1)); // let the desktop finish closing the previous window
 
         let w = Watch::start(self.s.wayland_display.as_deref(), self.s.x11_display.as_deref())?;
         let mut cmd = self.command(r, Some(&w))?;
@@ -198,10 +195,11 @@ impl Bench<'_> {
         t.problem = problem;
         if t.problem.is_none() {
             self.wait(SETTLE);
-            let (u0, from) = (proc::usage(&proc::descendants(me)), Instant::now());
+            let servers = proc::display_servers(self.s);
+            let (d0, u0, from) = (proc::usage(&servers), proc::usage(&proc::descendants(me)), Instant::now());
             self.wait(Duration::from_secs(self.a.seconds));
             let pids = proc::descendants(me);
-            let (u1, to) = (proc::usage(&pids), Instant::now());
+            let (d1, u1, to) = (proc::usage(&servers), proc::usage(&pids), Instant::now());
             let ms = (to - from).as_secs_f64() * 1000.0;
             if exit.is_none() { exit = child.try_wait()?; }
             // A launcher may end while the app goes on; an app is over when nothing is left.
@@ -209,7 +207,7 @@ impl Bench<'_> {
             else {
                 let cpu = u1.cpu_ms(&u0);
                 t.app_cpu_percent = Some(cpu * 100.0 / ms);
-                t.system_cpu_percent = Some((u1.busy_ms(&u0) / ms - idle) * 100.0);
+                t.display_cpu_percent = d1.cpu_known().then(|| d1.cpu_ms(&d0) * 100.0 / ms);
                 t.gpu_percent = u1.gpu_ms(&u0).map(|g| g * 100.0 / ms);
                 t.memory_mb = Some(proc::memory_mb(&pids));
                 let f = w.log.lock().unwrap().busiest(from, to);
@@ -311,7 +309,7 @@ type Metric = (&'static str, fn(&Trial) -> Option<f64>, bool);
 /// Metrics that mean something different depending on where they were observed.
 const DEPENDS_ON_PLACE: [&str; 3] = ["window ms", "FPS", "CPU ms/frame"];
 /// Name, value, and whether less is better.
-const METRICS: [Metric; 7] = [("window ms", |t| t.window_ms, true), ("app CPU %", |t| t.app_cpu_percent, true), ("system CPU %", |t| t.system_cpu_percent, true), ("GPU %", |t| t.gpu_percent, true),
+const METRICS: [Metric; 7] = [("window ms", |t| t.window_ms, true), ("app CPU %", |t| t.app_cpu_percent, true), ("display CPU %", |t| t.display_cpu_percent, true), ("GPU %", |t| t.gpu_percent, true),
     ("memory MB", |t| t.memory_mb, true), ("FPS", |t| t.fps, false), ("CPU ms/frame", |t| t.app_cpu_ms_per_frame, true)];
 
 /// Sorted values of one metric for one path, or None unless every measured run succeeded and has it.
@@ -359,6 +357,7 @@ fn summary(routes: &[Route], trials: &[Trial]) {
         let wins: Vec<String> = METRICS.iter().filter_map(|m| Some(format!("  {:<13} {}", m.0, clearly_better(trials, &paths[0], &paths, m)?))).collect();
         if wins.is_empty() { println!("No other path was clearly better on anything measured."); } else { println!("Clearly better (in every run, by 10% or more) on:\n{}", wins.join("\n")); }
     }
+    if trials.iter().any(|t| t.ok) && trials.iter().all(|t| t.fps.is_none()) { println!("The app sat idle (under {ENOUGH_FRAMES} frames per run), so this compares starting and memory only, not drawing."); }
     if trials.iter().any(|t| t.fps.is_some()) {
         let mut at: Vec<_> = trials.iter().filter_map(|t| t.frames_counted_at).collect(); at.sort_unstable(); at.dedup();
         if at.len() > 1 { println!("Frames were counted before translation on some paths and after it on others, so FPS and CPU ms/frame were not compared between those."); }
