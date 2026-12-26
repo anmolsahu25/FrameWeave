@@ -1,4 +1,5 @@
 mod app;
+mod bench;
 mod bridge;
 mod launch;
 mod route;
@@ -31,6 +32,8 @@ enum Cmd {
         #[arg(long)] bottle: Option<String>,
         #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)] command: Vec<String>,
     },
+    /// Run one application through every path that applies and record the results
+    Bench(bench::Args),
     /// Start the Wayland-to-X11 translator, optionally with a command inside it
     Bridge { #[arg(trailing_var_arg = true, allow_hyphen_values = true)] command: Vec<String> },
 }
@@ -65,6 +68,7 @@ fn real_main() -> Result<i32> {
             eprintln!("frameweave: {:?}: {}", chosen.backend, chosen.reason);
             return launch::run(&s, &a, chosen, bottle.as_deref());
         }
+        Cmd::Bench(a) => return bench::run(&s, &a),
         Cmd::Bridge { command } => return bridge::run(&command, &[]),
     }
     Ok(0)

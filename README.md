@@ -12,6 +12,7 @@ frameweave run setup.exe               # through Wine; also .msi, .bat and .lnk 
 frameweave run --bottle games setup.exe
 frameweave run --isolate some-x11-app  # own X server (Wayland sessions)
 frameweave bridge foot                 # Wayland app on an X11 desktop
+frameweave bench firefox               # measure every path that can run an app
 ```
 
 ## How each case is handled
@@ -32,6 +33,28 @@ FrameWeave and its Wayland-to-X11 translator are Rust, including the protocol co
 libwayland or libX11, and `unsafe` is forbidden in this crate. They start these external programs when
 needed: Wine and Xwayland (C), xwayland-satellite (Rust), Bottles (Python).
 
+## Measuring paths
+
+`frameweave bench APP` opens and closes the app on every path that applies: one warm-up and five
+measured runs each, in changing order. Close other programs first. It records window time, processor,
+GPU and memory use, and frame times, prints a summary, and saves every run as JSON lines in
+`~/.local/share/frameweave/bench/`. `--check` then opens each path again and asks which features work.
+
+The app gets an empty temporary profile, so repeated starts cannot damage your settings. This is not a
+sandbox. Apps that need a login or your files need `--real-profile`.
+
+Read the numbers with care:
+
+- "ok" means a window opened and stayed open, not that everything works.
+- App CPU, GPU and memory leave out the desktop's own compositor and X server. System CPU includes
+  them, plus the small cost of measuring and anything else that is running.
+- Frames are what the app submitted, or what the translator passed on; neither is what the screen
+  showed, and input delay is not measured. An idle app draws few frames, so its FPS says little.
+- X11 frames are counted from drawing activity. An app that draws one picture in several steps can be
+  counted more than once.
+- GPU use is read from the kernel's per-process counters. NVIDIA's own driver does not provide them.
+- Flatpak apps cannot be measured yet.
+
 ## Translator limits
 
 - No GPU path. Frames are copied by the CPU, so OpenGL apps use software rendering. Vulkan is
@@ -45,7 +68,8 @@ read your files and connect to other display sockets. It does not cover Wine's X
 
 ## Not tested yet
 
-Bottles, AppImages, Electron and Qt apps, Wine's Wayland driver, and any real desktop or GPU.
+Bottles, AppImages, Electron and Qt apps, Wine's Wayland driver, and any real desktop or GPU. This
+includes `bench`: its GPU column has never been seen working.
 
 ## Tests
 
